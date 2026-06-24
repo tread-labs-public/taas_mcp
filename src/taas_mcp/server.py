@@ -104,6 +104,12 @@ def build_server(config: Config, client: TreadClient) -> Server:
         result = await client.dispatch(
             name, arguments or {}, is_write=catalog.is_write(name)
         )
+        # A tool-level failure comes back as HTTP 200 ``{"ok": false, "error":
+        # ...}`` (an in-band result, not an HTTP error), so the client did NOT
+        # raise. Surface it to the model as an MCP tool error (isError=True) so a
+        # failed read is never mistaken for a successful one.
+        if isinstance(result, dict) and result.get("ok") is False:
+            raise RuntimeError(str(result.get("error") or "tool call failed"))
         return [
             types.TextContent(
                 type="text", text=json.dumps(result, indent=2, default=str)
