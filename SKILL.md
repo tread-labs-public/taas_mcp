@@ -5,8 +5,9 @@ data, portfolio analytics, order status, and trading.
 
 ## Setup
 
-1. Mint an API token in the Tread web UI.
-2. Configure the server (see `README.md`): set `TREAD_URL` and `TREAD_TOKEN`
+1. Mint an MCP token in the Tread web UI (it expires when inactive for a long
+   period (default 30 days) and can be regenerated there).
+2. Configure the server (see `README.md`): set `TREAD_URL` and `TREAD_MCP_TOKEN`
    in your MCP client config. Add `TREAD_READONLY=1` to disable trading.
 3. Connect your MCP client; the tools appear automatically from the backend
    catalog.

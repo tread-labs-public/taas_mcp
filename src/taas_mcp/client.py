@@ -5,9 +5,12 @@ Three calls map to the three backend endpoints:
   - ``get_guide``   -> ``GET  /api/mcp/guide``     (the operating guide)
   - ``dispatch``    -> ``POST /api/mcp/dispatch``  (execute a tool by name)
 
-The token is sent on every request; the server resolves the owner from it and
-scopes all data and actions to that owner. A fresh idempotency key is attached
-to every write so a retry never places a duplicate order.
+The token is sent on every request under the ``McpToken`` auth scheme; the
+server resolves the owner from it and scopes all data and actions to that owner.
+The token expires and is regenerated from the Tread web token UI -- an expired
+token returns 401, at which point a fresh one must be minted. A fresh
+idempotency key is attached to every write so a retry never places a duplicate
+order.
 """
 
 from __future__ import annotations
@@ -29,7 +32,7 @@ class TreadClient:
         self._config = config
         self._http = http or httpx.AsyncClient(
             base_url=config.base_url,
-            headers={"Authorization": f"Token {config.token}"},
+            headers={"Authorization": f"McpToken {config.token}"},
             timeout=config.timeout,
         )
 

@@ -28,12 +28,12 @@ class Config:
     @classmethod
     def from_env(cls) -> "Config":
         base_url = os.environ.get("TREAD_URL", "").strip().rstrip("/")
-        token = os.environ.get("TREAD_TOKEN", "").strip()
+        token = os.environ.get("TREAD_MCP_TOKEN", "").strip()
         if not base_url:
             raise ConfigError("TREAD_URL is required (e.g. https://app.tread.fi)")
         if not token:
             raise ConfigError(
-                "TREAD_TOKEN is required (mint one in the Tread web UI)"
+                "TREAD_MCP_TOKEN is required (generate one in the Tread web UI)"
             )
         read_only = os.environ.get("TREAD_READONLY", "").strip().lower() in _TRUTHY
         try:

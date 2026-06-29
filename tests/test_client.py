@@ -25,7 +25,7 @@ async def test_dispatch_write_attaches_idempotency_key_and_auth():
     assert body["name"] == "place_order"
     assert body["params"] == {"pair": "ETH-USDT"}
     assert body.get("idempotency_key")
-    assert request.headers["authorization"] == "Token tok"
+    assert request.headers["authorization"] == "McpToken tok"
 
 
 @respx.mock
