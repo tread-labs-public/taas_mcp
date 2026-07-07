@@ -76,6 +76,10 @@ uv tool upgrade taas-mcp   # pull a newer version later
 | `TREAD_READONLY` | no | `1` to hide all write/trading tools |
 | `TREAD_TIMEOUT` | no | HTTP timeout in seconds (default 30) |
 
+The token can be generated from app.tread.fi by accessing the Settings > Security page
+
+<img width="2506" height="1082" alt="image" src="https://github.com/user-attachments/assets/7f5b6c6c-5409-43ca-9d46-348e0e9f35eb" />
+
 The token authenticates as you; every call is scoped to your account
 server-side. One running server == one Tread user. The token expires after a
 peiod (default 30 days) of inactivity (it is refreshed on each use); once expired, requests
