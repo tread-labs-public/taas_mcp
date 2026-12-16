@@ -10,6 +10,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
+import httpx
+
 
 class ConfigError(RuntimeError):
     """Raised when required configuration is missing or invalid."""
@@ -31,6 +33,14 @@ class Config:
         token = os.environ.get("TREAD_MCP_TOKEN", "").strip()
         if not base_url:
             raise ConfigError("TREAD_URL is required (e.g. https://app.tread.fi)")
+        try:
+            url = httpx.URL(base_url)
+        except httpx.InvalidURL as exc:
+            raise ConfigError(f"TREAD_URL is not a valid URL: {exc}") from exc
+        if url.scheme not in ("http", "https") or not url.host:
+            raise ConfigError(
+                "TREAD_URL must be an http(s) URL (e.g. https://app.tread.fi)"
+            )
         if not token:
             raise ConfigError(
                 "TREAD_MCP_TOKEN is required (generate one in the Tread web UI)"

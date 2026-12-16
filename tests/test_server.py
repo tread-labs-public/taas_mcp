@@ -8,6 +8,7 @@ fake ``TreadClient`` standing in for the backend.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Optional
 
 import pytest
@@ -163,8 +164,7 @@ async def test_call_write_tool_in_read_only_mode_is_tool_error():
     async with _client(fake, read_only=True) as c:
         result = await c.call_tool("place_order", {"pair": "ETH-USDT"})
     assert result.is_error
-    # Hidden in read-only mode, so it is unknown rather than dispatched.
-    assert "place_order" in _text(result)
+    assert _text(result) == "tool 'place_order' is a write action; server is in read-only mode"
     assert fake.dispatched == []
 
 
@@ -207,3 +207,47 @@ async def test_get_prompt_backend_error_surfaces_cause():
             await c.get_prompt(GUIDE_PROMPT_NAME)
     assert exc_info.value.code == INTERNAL_ERROR
     assert "token expired" in exc_info.value.message
+
+
+async def test_unexpected_error_is_tool_error_and_logged(caplog):
+    # A bug on our side (not a TreadError) still reaches the model as a tool
+    # error, and its traceback is logged so it can be diagnosed.
+    async with _client(FakeTreadClient(error=KeyError("boom"))) as c:
+        with caplog.at_level(logging.ERROR, logger="taas_mcp.server"):
+            result = await c.call_tool("get_balances")
+    assert result.is_error
+    assert "boom" in _text(result)
+    records = [r for r in caplog.records if r.name == "taas_mcp.server"]
+    assert records and records[0].exc_info is not None
+
+
+async def test_backend_error_is_not_logged_as_unexpected(caplog):
+    async with _client(FakeTreadClient(error=EXPIRED)) as c:
+        with caplog.at_level(logging.ERROR, logger="taas_mcp.server"):
+            result = await c.call_tool("get_balances")
+    assert result.is_error
+    assert not [r for r in caplog.records if r.name == "taas_mcp.server"]
+
+
+async def test_hidden_write_denied_even_when_catalog_unavailable():
+    fake = FakeTreadClient()
+    async with _client(fake, read_only=True) as c:
+        await c.list_tools()  # primes the catalog
+        fake.error = EXPIRED  # backend now failing
+        result = await c.call_tool("place_order", {"pair": "ETH-USDT"})
+    assert result.is_error
+    assert "read-only mode" in _text(result)
+    assert fake.dispatched == []
+
+
+async def test_malformed_catalog_entry_reported_and_logged(caplog):
+    class JunkCatalog(FakeTreadClient):
+        async def list_tools(self):
+            return [{"name": "bad", "parameters": ["junk"]}]
+
+    async with _client(JunkCatalog()) as c:
+        with caplog.at_level(logging.ERROR, logger="taas_mcp.server"):
+            with pytest.raises(MCPError) as exc_info:
+                await c.list_tools()
+    assert exc_info.value.code == INTERNAL_ERROR
+    assert [r for r in caplog.records if r.name == "taas_mcp.server" and r.exc_info]

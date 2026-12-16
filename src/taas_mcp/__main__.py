@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 
 import anyio
@@ -11,6 +12,12 @@ from .server import run
 
 
 def main() -> None:
+    # stdout carries the MCP protocol; logs must go to stderr only.
+    logging.basicConfig(
+        stream=sys.stderr,
+        level=logging.WARNING,
+        format="taas-mcp %(levelname)s %(name)s: %(message)s",
+    )
     try:
         anyio.run(run)
     except ConfigError as exc:

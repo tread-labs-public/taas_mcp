@@ -12,6 +12,8 @@ def test_read_only_hides_write_tools():
     )
     assert {e["name"] for e in visible} == {"get_balances"}
     assert not catalog.known("place_order")
+    assert catalog.hidden_write("place_order")
+    assert not catalog.hidden_write("get_balances")
 
 
 def test_writes_visible_when_not_read_only():
