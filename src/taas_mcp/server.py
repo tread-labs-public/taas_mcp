@@ -14,9 +14,13 @@ import json
 from typing import Any, Optional
 
 import mcp.types as types
+from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
+from mcp.shared.exceptions import MCPError
+from mcp.types.jsonrpc import INTERNAL_ERROR, INVALID_PARAMS
 
+from . import __version__
 from .client import TreadClient
 from .config import Config
 
@@ -67,74 +71,103 @@ class ToolCatalog:
         return _is_write(self._by_name.get(name, {}))
 
 
+def _tool_error(message: str) -> types.CallToolResult:
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=message)],
+        is_error=True,
+    )
+
+
 def build_server(config: Config, client: TreadClient) -> Server:
-    server: Server = Server("taas-mcp")
     catalog = ToolCatalog()
 
     async def _refresh() -> list[dict[str, Any]]:
         entries = await client.list_tools()
         return catalog.load(entries, read_only=config.read_only)
 
-    @server.list_tools()
-    async def list_tools() -> list[types.Tool]:
-        visible = await _refresh()
-        return [
-            types.Tool(
-                name=e["name"],
-                description=e.get("description", ""),
-                inputSchema=_input_schema(e),
-            )
-            for e in visible
-        ]
-
-    @server.call_tool()
-    async def call_tool(
-        name: str, arguments: Optional[dict[str, Any]]
-    ) -> list[types.TextContent]:
-        if not catalog.known(name):
-            # Lazily (re)load in case call_tool arrives before list_tools, or
-            # the catalog changed server-side since the last listing.
-            await _refresh()
-        if not catalog.known(name):
-            raise ValueError(f"unknown tool {name!r}")
-        if config.read_only and catalog.is_write(name):
-            raise ValueError(
-                f"tool {name!r} is a write action; server is in read-only mode"
-            )
-        result = await client.dispatch(
-            name, arguments or {}, is_write=catalog.is_write(name)
+    async def list_tools(
+        ctx: ServerRequestContext, params: Optional[types.PaginatedRequestParams]
+    ) -> types.ListToolsResult:
+        try:
+            visible = await _refresh()
+        except Exception as exc:
+            # Surface the real cause (e.g. an expired token's 401) instead of
+            # the SDK's generic "Internal server error".
+            raise MCPError(code=INTERNAL_ERROR, message=str(exc)) from exc
+        return types.ListToolsResult(
+            tools=[
+                types.Tool(
+                    name=e["name"],
+                    description=e.get("description", ""),
+                    input_schema=_input_schema(e),
+                )
+                for e in visible
+            ]
         )
+
+    async def call_tool(
+        ctx: ServerRequestContext, params: types.CallToolRequestParams
+    ) -> types.CallToolResult:
+        # mcp 2.x no longer turns a raised exception into an isError result (it
+        # becomes an opaque JSON-RPC "Internal server error"), so every failure
+        # is caught here and *returned* as a tool error the model can read.
+        name = params.name
+        try:
+            if not catalog.known(name):
+                # Lazily (re)load in case call_tool arrives before list_tools,
+                # or the catalog changed server-side since the last listing.
+                await _refresh()
+            if not catalog.known(name):
+                return _tool_error(f"unknown tool {name!r}")
+            if config.read_only and catalog.is_write(name):
+                return _tool_error(
+                    f"tool {name!r} is a write action; server is in read-only mode"
+                )
+            result = await client.dispatch(
+                name, params.arguments or {}, is_write=catalog.is_write(name)
+            )
+        except Exception as exc:
+            return _tool_error(str(exc) or type(exc).__name__)
         # A tool-level failure comes back as HTTP 200 ``{"ok": false, "error":
         # ...}`` (an in-band result, not an HTTP error), so the client did NOT
-        # raise. Surface it to the model as an MCP tool error (isError=True) so a
-        # failed read is never mistaken for a successful one.
+        # raise. Surface it to the model as an MCP tool error (isError=True) so
+        # a failed read is never mistaken for a successful one.
         if isinstance(result, dict) and result.get("ok") is False:
-            raise RuntimeError(str(result.get("error") or "tool call failed"))
-        return [
-            types.TextContent(
-                type="text", text=json.dumps(result, indent=2, default=str)
-            )
-        ]
+            return _tool_error(str(result.get("error") or "tool call failed"))
+        return types.CallToolResult(
+            content=[
+                types.TextContent(
+                    type="text", text=json.dumps(result, indent=2, default=str)
+                )
+            ]
+        )
 
-    @server.list_prompts()
-    async def list_prompts() -> list[types.Prompt]:
-        return [
-            types.Prompt(
-                name=GUIDE_PROMPT_NAME,
-                description=(
-                    "Authoritative, server-sourced guide on how to operate the "
-                    "Tread MCP tools (workflow, idempotency, and risk ownership)."
-                ),
-            )
-        ]
+    async def list_prompts(
+        ctx: ServerRequestContext, params: Optional[types.PaginatedRequestParams]
+    ) -> types.ListPromptsResult:
+        return types.ListPromptsResult(
+            prompts=[
+                types.Prompt(
+                    name=GUIDE_PROMPT_NAME,
+                    description=(
+                        "Authoritative, server-sourced guide on how to operate the "
+                        "Tread MCP tools (workflow, idempotency, and risk ownership)."
+                    ),
+                )
+            ]
+        )
 
-    @server.get_prompt()
     async def get_prompt(
-        name: str, arguments: Optional[dict[str, str]] = None
+        ctx: ServerRequestContext, params: types.GetPromptRequestParams
     ) -> types.GetPromptResult:
-        if name != GUIDE_PROMPT_NAME:
-            raise ValueError(f"unknown prompt {name!r}")
-        guide = await client.get_guide()
+        if params.name != GUIDE_PROMPT_NAME:
+            raise MCPError(
+                code=INVALID_PARAMS, message=f"unknown prompt {params.name!r}"
+            )
+        try:
+            guide = await client.get_guide()
+        except Exception as exc:
+            raise MCPError(code=INTERNAL_ERROR, message=str(exc)) from exc
         return types.GetPromptResult(
             description="Tread MCP operating guide",
             messages=[
@@ -145,7 +178,14 @@ def build_server(config: Config, client: TreadClient) -> Server:
             ],
         )
 
-    return server
+    return Server(
+        "taas-mcp",
+        version=__version__,
+        on_list_tools=list_tools,
+        on_call_tool=call_tool,
+        on_list_prompts=list_prompts,
+        on_get_prompt=get_prompt,
+    )
 
 
 async def run() -> None:
